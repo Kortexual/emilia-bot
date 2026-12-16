@@ -359,6 +359,17 @@ class LMStudioClient:
                 said.append(text)
                 if on_text is not None:
                     await on_text(text)
+            # Calls that only read (web_search, fetch_page) don't depend on each other: show all their lines,
+            # then run them at the same time. Anything that acts (files, commands, the browser, Discord) stays one by one.
+            started: dict[str, ToolUse] = {}
+            ready: dict[str, ToolResult] = {}
+            if len(calls) > 1 and not repeated and all(self._parallel_safe(call, offered) for call in calls):
+                for call in calls:
+                    started[call.id] = self._tool_use(call)
+                    if on_tool is not None:
+                        await on_tool(started[call.id])
+                outcomes = await asyncio.gather(*(self._run_tool(call, offered) for call in calls))  # a /giveup stops them all
+                ready = {call.id: outcome for call, outcome in zip(calls, outcomes)}
             finished = False
             for call in calls:
                 log.info("Model called %s(%s)", call.name, json.dumps(call.arguments)[:200])
@@ -371,10 +382,12 @@ class LMStudioClient:
                 elif call.name not in offered:  # unknown or excluded: refused, and not shown in the chat as if it ran
                     result = await self._run_tool(call, offered)
                 else:
-                    use = ToolUse(call.name, call.arguments, self._describe(call), quiet=bool(getattr(self._tools[call.name], "quiet", False)))
-                    if on_tool is not None:
-                        await on_tool(use)
-                    result = await self._run_tool(call, offered)
+                    use = started.pop(call.id, None)
+                    if use is None:  # not run together with others: shown just before it runs
+                        use = self._tool_use(call)
+                        if on_tool is not None:
+                            await on_tool(use)
+                    result = ready.pop(call.id) if call.id in ready else await self._run_tool(call, offered)
                     use.sources = list(result.sources)
                     if on_tool_done is not None:
                         await on_tool_done(use)
@@ -397,6 +410,16 @@ class LMStudioClient:
             except Exception:
                 log.exception("Could not describe a call to %s", call.name)
         return default_description(call.name, call.arguments)
+
+    def _tool_use(self, call: _ToolCall) -> ToolUse:
+        """The record handed to on_tool and on_tool_done for a call that is about to run."""
+        return ToolUse(call.name, call.arguments, self._describe(call), quiet=bool(getattr(self._tools[call.name], "quiet", False)))
+
+    def _parallel_safe(self, call: _ToolCall, offered: set[str]) -> bool:
+        """Whether this call may run at the same time as the others of its round: it is a tool she offers, its
+        arguments were readable, and the tool says it only reads (`parallel_safe = True`)."""
+        tool = self._tools.get(call.name) if call.name in offered else None
+        return tool is not None and not call.error and bool(getattr(tool, "parallel_safe", False))
 
     async def _run_tool(self, call: _ToolCall, offered: set[str]) -> ToolResult:
         tool = self._tools.get(call.name) if call.name in offered else None

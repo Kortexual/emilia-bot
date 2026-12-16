@@ -36,7 +36,9 @@ class Tool(Protocol):
 
     A tool may also define `describe(arguments) -> str`: the short line posted in the chat when the
     model uses it, e.g. "💻 Running `ls -la`". Tools without one get default_description().
-    A tool whose effect is visible by itself (a reaction) may set `quiet = True`: no line is posted for it."""
+    A tool whose effect is visible by itself (a reaction) may set `quiet = True`: no line is posted for it.
+    A tool that only reads, and can safely run next to another call of the same round (a web search, a page
+    fetch), may set `parallel_safe = True`: LMStudioClient then runs such calls at the same time."""
 
     name: str
     schema: dict[str, Any]  # {"name": ..., "description": ..., "parameters": {JSON schema}}

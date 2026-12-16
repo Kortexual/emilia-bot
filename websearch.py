@@ -100,6 +100,7 @@ def format_hits(query: str, hits: list[SearchHit]) -> str:
 
 class WebSearchTool:
     name = "web_search"
+    parallel_safe = True  # read-only: llm.py may run it next to another call of the same round
     schema = {
         "name": "web_search",
         "description": (

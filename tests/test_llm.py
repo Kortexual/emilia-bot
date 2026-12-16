@@ -288,6 +288,44 @@ class ChatTests(ClientTestCase):
         tool_msgs = [m for m in followup if m["role"] == "tool"]
         self.assertEqual(len(assistant["tool_calls"]), len(tool_msgs))  # every call gets exactly one result
 
+    async def test_read_only_calls_in_one_round_run_together_and_the_others_one_by_one(self):
+        class Slow(FakeSearch):
+            def __init__(self):
+                super().__init__()
+                self.running = self.most = 0
+
+            async def run(self, arguments):
+                self.running += 1
+                self.most = max(self.most, self.running)
+                await asyncio.sleep(0.05)
+                self.running -= 1
+                return await super().run(arguments)
+
+        calls = [("web_search", {"query": "a"}), ("web_search", {"query": "b"})]
+        together = ["start a", "start b", "done a", "done b"]
+        one_by_one = ["start a", "done a", "start b", "done b"]
+        for safe, expected in ((True, together), (False, one_by_one)):
+            with self.subTest(parallel_safe=safe):
+                Slow.parallel_safe = safe
+                search, seen = Slow(), []
+
+                async def on_tool(use):
+                    seen.append("start " + use.arguments["query"])
+
+                async def on_tool_done(use):
+                    self.assertEqual(use.sources, ["https://example.com/a"])  # reported once its result is in
+                    seen.append("done " + use.arguments["query"])
+
+                server = self.serve([tool_reply(*calls), text_reply("done")])
+                result = await (await self.client(server, tools=[search])).chat(USER, None, on_tool, on_tool_done)
+                self.assertEqual(result.text, "done")
+                self.assertEqual(seen, expected)
+                self.assertEqual(search.most, 2 if safe else 1)
+                tool_messages = [m for m in server.requests[1]["messages"] if m["role"] == "tool"]
+                self.assertEqual([m["tool_call_id"] for m in tool_messages], ["1000", "1001"])  # in the order asked for
+                self.assertIn("RESULT for a", tool_messages[0]["content"])
+                self.assertIn("RESULT for b", tool_messages[1]["content"])
+
     async def test_server_rejecting_tools_falls_back_to_a_plain_request(self):
         server = self.serve([(400, {"error": "this model's template has no tool support"}), text_reply("Plain answer.")])
         with self.assertLogs("emilia.llm", level="WARNING"):

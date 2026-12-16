@@ -395,6 +395,7 @@ def extract_text(page: Page) -> tuple[str, str]:
 # --- The tool ------------------------------------------------------------------------------------------
 class FetchPageTool:
     name = "fetch_page"
+    parallel_safe = True  # read-only: llm.py may run it next to another call of the same round
     schema = {
         "name": "fetch_page",
         "description": (

@@ -145,6 +145,8 @@ written by the tool itself: `🔎 Searching the web for ...`, `📄 Reading note
 these through a `describe(arguments)` method; tools without one show their name and first argument). A web search line is
 edited to add its links once the results are in. These lines are sent to the channel, not as replies, and never ping anyone.
 Memory keeps everything the model said for one request as one reply; the tool lines are not stored.
+When the model asks for several read-only tools in one round (two searches, or a search and a page), they run at the same time
+instead of one after the other, and their lines are posted first. Tools that act (files, commands, the browser, Discord) always run one by one.
 
 - **`MULTI_TURN_TOOLS=false` (default).** The model can write a message and call tools, gets the results, and then has to answer:
   at most two rounds of tools per message.
